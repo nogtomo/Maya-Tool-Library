@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>MAYA Tool Library</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <style>
+        [v-cloak] { display: none; }
+        body { background-color: #f4f6f9; padding: 20px; }
+        
+        .tool-row { transition: background-color 0.2s; border-left-width: 6px !important; border-left-style: solid !important; }
+        .tool-row:hover { background-color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+        .editing-row { background-color: #fff8e1 !important; border-left-color: #ffc107 !important; }
+        textarea { resize: vertical; min-height: 60px; font-size: 0.9rem; }
+    </style>
+</head>
+<body>
+
+<div id="app" class="container-fluid" style="max-width: 1400px;" v-cloak>
+
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold"><i class="bi bi-collection-fill text-primary"></i> MAYA Tool Library</h2>
+            <p class="text-muted mb-0">Manage scripts and reference links</p>
+        </div>
+        <div>
+            <button class="btn btn-outline-secondary me-2" @click="downloadBackup" title="データをファイルとして保存">
+                <i class="bi bi-download"></i> Backup Data
+            </button>
+
+            <button v-if="editMode" class="btn btn-success me-2" @click="saveData">
+                <i class="bi bi-cloud-upload"></i> Save Changes
+            </button>
+            <button class="btn" :class="editMode ? 'btn-danger' : 'btn-outline-primary'" @click="toggleEditMode">
+                <i class="bi" :class="editMode ? 'bi-x-lg' : 'bi-pencil-square'"></i> 
+                {{ editMode ? 'Exit Edit Mode' : 'Edit Tools' }}
+            </button>
+        </div>
+    </div>
+
+    <div class="card p-3 mb-4 shadow-sm">
+        <div class="row g-3 align-items-center">
+            <div class="col-md-3">
+                <input type="text" class="form-control" v-model="searchQuery" placeholder="Search tools...">
+            </div>
+            <div class="col-md-9">
+                <button class="btn btn-sm me-1 fw-bold" :class="activeCategory === '' ? 'btn-dark' : 'btn-outline-dark'" @click="activeCategory = ''">All</button>
+                <button v-for="cat in categories" :key="cat" class="btn btn-sm me-1 fw-bold"
+                        :style="getButtonStyle(cat)" @click="activeCategory = cat">
+                    {{ cat }}
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="card shadow-sm border-0">
+        <div class="table-responsive">
+            <table class="table align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width: 120px;">Category</th>
+                        <th style="width: 20%;">Name</th>
+                        <th style="width: 30%;">Comment / Description</th>
+                        <th>Path / Command</th>
+                        <th style="width: 15%;">Reference URL</th>
+                        <th v-if="editMode" style="width: 50px;">Del</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-if="editMode" class="table-warning">
+                        <td colspan="6" class="text-center py-2">
+                            <button class="btn btn-primary fw-bold px-4" @click="addTool">
+                                <i class="bi bi-plus-circle-fill"></i> Add New Tool
+                            </button>
+                        </td>
+                    </tr>
+
+                    <tr v-for="(tool, index) in filteredTools" :key="index" 
+                        class="tool-row" :class="{'editing-row': editMode}"
+                        :style="{ borderLeftColor: getColor(tool.category) }">
+                        
+                        <td>
+                            <span v-if="!editMode" class="badge rounded-pill" :style="{ backgroundColor: getColor(tool.category), color: '#fff' }">{{ tool.category }}</span>
+                            <select v-else class="form-select form-select-sm" v-model="tool.category">
+                                <option v-for="cat in categories" :value="cat">{{ cat }}</option>
+                            </select>
+                        </td>
+
+                        <td>
+                            <div v-if="!editMode" class="fw-bold">{{ tool.name }}</div>
+                            <input v-else type="text" class="form-control" v-model="tool.name">
+                        </td>
+
+                        <td>
+                            <div v-if="!editMode" class="text-secondary small" style="white-space: pre-wrap;">{{ tool.comment }}</div>
+                            <textarea v-else class="form-control form-control-sm" v-model="tool.comment"></textarea>
+                        </td>
+
+                        <td>
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control font-monospace" v-model="tool.path" :readonly="!editMode" style="background:#f8f9fa;">
+                                <button v-if="!editMode" class="btn btn-outline-secondary" @click="copyToClipboard(tool.path)">Copy</button>
+                            </div>
+                        </td>
+
+                        <td>
+                            <div v-if="!editMode">
+                                <a v-if="tool.url" :href="tool.url" target="_blank" class="btn btn-sm btn-outline-primary">
+                                    <i class="bi bi-box-arrow-up-right"></i> Open Link
+                                </a>
+                                <span v-else class="text-muted small">-</span>
+                            </div>
+                            <input v-else type="text" class="form-control form-control-sm" v-model="tool.url" placeholder="https://...">
+                        </td>
+
+                        <td v-if="editMode" class="text-center">
+                            <button class="btn btn-sm btn-outline-danger" @click="deleteTool(tool)"><i class="bi bi-trash"></i></button>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    const { createApp } = Vue
+
+    createApp({
+        data() {
+            return {
+                searchQuery: '',
+                activeCategory: '',
+                editMode: false,
+                categories: ['Mesh', 'Joint', 'Animation', 'Rigging', 'Rendering', 'General'],
+                categoryColors: {
+                    'Mesh': '#0d6efd', 'Joint': '#198754', 'Animation': '#dc3545',
+                    'Rigging': '#6f42c1', 'Rendering': '#0dcaf0', 'General': '#6c757d'
+                },
+                tools: []
+            }
+        },
+        mounted() {
+            this.loadData();
+        },
+        computed: {
+            filteredTools() {
+                let result = this.tools;
+                if (this.activeCategory) result = result.filter(t => t.category === this.activeCategory);
+                if (this.searchQuery) {
+                    const q = this.searchQuery.toLowerCase();
+                    result = result.filter(t => 
+                        (t.name && t.name.toLowerCase().includes(q)) || 
+                        (t.comment && t.comment.toLowerCase().includes(q))
+                    );
+                }
+                return result;
+            }
+        },
+        methods: {
+            getColor(cat) { return this.categoryColors[cat] || '#6c757d'; },
+            getButtonStyle(cat) {
+                const c = this.getColor(cat);
+                return this.activeCategory === cat 
+                    ? { backgroundColor: c, color: 'white', borderColor: c } 
+                    : { backgroundColor: 'transparent', color: c, borderColor: c };
+            },
+            async loadData() {
+                try {
+                    const res = await fetch(`data.json?t=${Date.now()}`);
+                    if(res.ok) this.tools = await res.json();
+                } catch (e) { console.error("Load Error:", e); }
+            },
+            async saveData() {
+                if(!confirm("変更を保存しますか？")) return;
+                try {
+                    const res = await fetch('/save', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(this.tools)
+                    });
+                    if(res.ok) {
+                        alert("保存しました！");
+                        this.editMode = false;
+                    } else {
+                        alert("サーバーエラー: 保存できませんでした。");
+                    }
+                } catch (e) { alert("通信エラー: " + e); }
+            },
+            
+            // ★バックアップ機能★
+            downloadBackup() {
+                // 現在のデータを文字列化
+                const dataStr = JSON.stringify(this.tools, null, 2);
+                const blob = new Blob([dataStr], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                
+                // 日付入りのファイル名を作成 (例: maya_tools_backup_20240128.json)
+                const date = new Date().toISOString().slice(0,10).replace(/-/g, "");
+                const fileName = `maya_tools_backup_${date}.json`;
+
+                // ダウンロードリンクを作ってクリックする
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = fileName;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+            },
+
+            toggleEditMode() { this.editMode = !this.editMode; },
+            addTool() {
+                this.searchQuery = '';
+                const cat = (this.activeCategory !== '') ? this.activeCategory : 'General';
+                this.tools.unshift({ category: cat, name: 'New Tool', comment: '', path: '', url: '' });
+            },
+            deleteTool(tool) {
+                if(confirm("削除しますか？")) this.tools = this.tools.filter(t => t !== tool);
+            },
+            copyToClipboard(text) {
+                if(text) navigator.clipboard.writeText(text);
+            }
+        }
+    }).mount('#app')
+</script>
+</body>
+</html>
